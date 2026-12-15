@@ -2,13 +2,14 @@ package me.vanillawake;
 
 import android.accessibilityservice.AccessibilityService;
 import android.content.*;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.*;
 import android.view.accessibility.*;
 import android.widget.Toast;
 import java.util.List;
 
-/** One bounded dictation turn per wake phrase. No event subscription. */
+/** Hands-free turns stay within the Gemini window opened by a wake phrase. */
 public final class GeminiMic extends AccessibilityService {
     static final String GOOGLE = "com.google.android.googlequicksearchbox";
     private static final String ID = GOOGLE + ":id/assistant_robin_";
@@ -18,6 +19,11 @@ public final class GeminiMic extends AccessibilityService {
     private Listener owner;
     private int window;
     private boolean recording;
+    private enum Phase { REPLY, STARTING, SPEAKING, QUIET }
+    private Phase phase;
+    private int previousPrompt;
+    private int currentPrompt;
+    private long speakerReady;
 
     static boolean enabled() { return instance != null; }
 
@@ -58,8 +64,7 @@ public final class GeminiMic extends AccessibilityService {
                     if (GOOGLE.equals(String.valueOf(root.getPackageName())) && clickMic(root)) {
                         if (owner == null || Build.VERSION.SDK_INT < 29) { clear(); return; }
                         window = root.getWindowId();
-                        deadline = SystemClock.elapsedRealtime() + 2500;
-                        handler.postDelayed(checkRecording, 100);
+                        awaitRecording();
                         return;
                     }
                 } finally { root.recycle(); }
@@ -68,10 +73,18 @@ public final class GeminiMic extends AccessibilityService {
         }
     };
 
+    private void awaitRecording() {
+        phase = null;
+        recording = false;
+        deadline = SystemClock.elapsedRealtime() + 2500;
+        handler.postDelayed(checkRecording, 100);
+    }
+
     private void clear() {
         handler.removeCallbacksAndMessages(null);
         if (owner != null) owner.geminiTurn = 0;
         owner = null;
+        phase = null;
         recording = false;
     }
 
@@ -90,7 +103,9 @@ public final class GeminiMic extends AccessibilityService {
                 ID + "input_manual_endpointing_send_button_compose");
             try {
                 if (buttons.size() != 1 || !buttons.get(0).isVisibleToUser()) return false;
-                return !submit || clickButton(buttons.get(0), 3);
+                if (!submit) return true;
+                previousPrompt = latestPrompt(root, null);
+                return clickButton(buttons.get(0), 3);
             } finally {
                 for (AccessibilityNodeInfo button : buttons) button.recycle();
             }
@@ -118,10 +133,96 @@ public final class GeminiMic extends AccessibilityService {
             if (service.owner != listener || listener.geminiTurn != turn) return;
             boolean send = speech && listener == Listener.current &&
                 SystemClock.elapsedRealtime() < service.deadline;
-            service.clear();
-            if (send) service.dictation(true);
+            if (!send || !service.dictation(true)) { service.clear(); return; }
+            // Keep the completed native turn parked so playback cannot wake the app.
+            service.handler.removeCallbacks(service.checkRecording);
+            service.phase = Phase.REPLY;
+            service.currentPrompt = 0;
+            service.speakerReady = 0;
+            service.deadline = SystemClock.elapsedRealtime() + 90000;
+            service.handler.postDelayed(service.response, 250);
         });
     }
+
+    // Compare node identity and position without reading conversation text.
+    private int latestPrompt(AccessibilityNodeInfo root, Rect bounds) {
+        List<AccessibilityNodeInfo> prompts = root.findAccessibilityNodeInfosByViewId(
+            ID + "user_message_container");
+        try {
+            if (prompts.isEmpty()) return 0;
+            AccessibilityNodeInfo last = prompts.get(prompts.size() - 1);
+            if (bounds != null) last.getBoundsInScreen(bounds);
+            return last.hashCode();
+        } finally {
+            for (AccessibilityNodeInfo prompt : prompts) prompt.recycle();
+        }
+    }
+
+    private boolean listen(AccessibilityNodeInfo root) {
+        Rect bounds = new Rect();
+        int prompt = latestPrompt(root, bounds);
+        if (prompt == 0 || prompt == previousPrompt) return false;
+        if (currentPrompt != 0 && prompt != currentPrompt) { clear(); return false; }
+        currentPrompt = prompt;
+        // Gemini can start playback itself. A second press would pause the reply.
+        if (playerVisible(root)) return true;
+        int bottom = bounds.bottom;
+        List<AccessibilityNodeInfo> speakers = root.findAccessibilityNodeInfosByViewId(
+            ID + "action_menu_tts_button");
+        try {
+            if (speakers.isEmpty()) return false;
+            AccessibilityNodeInfo last = speakers.get(speakers.size() - 1);
+            last.getBoundsInScreen(bounds);
+            if (bounds.top < bottom || !last.isVisibleToUser()) return false;
+            long now = SystemClock.elapsedRealtime();
+            if (speakerReady == 0) speakerReady = now + 600;
+            return now >= speakerReady && clickButton(last, 0);
+        } finally {
+            for (AccessibilityNodeInfo speaker : speakers) speaker.recycle();
+        }
+    }
+
+    private boolean playerVisible(AccessibilityNodeInfo root) {
+        List<AccessibilityNodeInfo> players = root.findAccessibilityNodeInfosByViewId(
+            ID + "sticky_tts_button");
+        try {
+            for (AccessibilityNodeInfo player : players)
+                if (player.isVisibleToUser()) return true;
+            return false;
+        } finally {
+            for (AccessibilityNodeInfo player : players) player.recycle();
+        }
+    }
+
+    private final Runnable response = new Runnable() {
+        public void run() {
+            long now = SystemClock.elapsedRealtime();
+            if (owner == null || owner != Listener.current || now >= deadline) { clear(); return; }
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) { clear(); return; }
+            try {
+                if (root.getWindowId() != window ||
+                        !GOOGLE.equals(String.valueOf(root.getPackageName()))) { clear(); return; }
+                if (phase == Phase.REPLY) {
+                    if (listen(root)) {
+                        phase = Phase.STARTING;
+                        deadline = now + 10000;
+                    }
+                } else if (playerVisible(root)) {
+                    if (phase == Phase.STARTING) deadline = now + 300000;
+                    phase = Phase.SPEAKING;
+                } else if (phase == Phase.SPEAKING) {
+                    phase = Phase.QUIET;
+                } else if (phase == Phase.QUIET) {
+                    // Require two consecutive observations without the audio player.
+                    if (latestPrompt(root, null) == currentPrompt && clickMic(root)) awaitRecording();
+                    else clear();
+                    return;
+                }
+            } finally { root.recycle(); }
+            if (phase != null) handler.postDelayed(this, phase == Phase.STARTING ? 100 : 300);
+        }
+    };
 
     private boolean clickMic(AccessibilityNodeInfo root) {
         List<AccessibilityNodeInfo> buttons = root.findAccessibilityNodeInfosByViewId(
