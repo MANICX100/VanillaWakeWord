@@ -1,0 +1,1 @@
+Added the app license and attribution to the APK. Added unsigned builds for independent packaging. Wake phrase detection and assistant behavior are unchanged.

@@ -1,0 +1,9 @@
+Choose an English phrase and an app to open when you say it. Vanilla Wake Word uses Vosk to listen on your phone while the screen is off or another app is open. You can stop listening from the ongoing notification.
+
+• Choose a launcher app or an installed assistant without changing your default assistant.
+• Follow the system theme or choose light or true-black dark mode.
+• Use a notification to open your target manually, or grant display-over-other-apps access for automatic launches.
+
+The listener has no internet permission and saves no audio recordings. Anyone nearby can trigger the phrase. Continuous microphone use consumes battery. Some phones restrict background launches, and protected apps may require unlocking.
+
+Optional integrations with Amazon Alexa and Google Gemini require their respective proprietary apps and services. A launched app can process or transmit your speech. The optional Gemini accessibility service uses window controls to start dictation, send a spoken request after a pause, play the reply and reopen the microphone for a follow-up. Leave Gemini to end the conversation. Availability depends on the phone and Google app version.

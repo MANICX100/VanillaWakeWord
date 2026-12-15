@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export TZ=UTC LC_ALL=C
 cd "$(dirname "$0")"
 source env.sh
 mkdir -p .build
@@ -29,13 +30,17 @@ for pair in arm64-v8a:aarch64 armeabi-v7a:armv7a x86:i686 x86_64:x86_64; do
     if [[ $abi == armeabi-v7a ]]; then compiler=armv7a-linux-androideabi26-clang++; fi
     "$compiler" -O3 -shared -fPIC -static-libstdc++ -fvisibility=hidden -Wl,-z,max-page-size=16384,-s,--no-undefined ../detector.cpp -L"lib/$abi" -lvosk -laaudio -o "lib/$abi/libwake.so"
 done
-cp ../Apache-2.0.txt assets/
+cp ../LICENSE ../Apache-2.0.txt assets/
 aapt2 compile --dir ../res -o resources.zip
 aapt2 link -I "$jarfile" --manifest ../AndroidManifest.xml --java . -A assets -o raw.apk resources.zip
 javac --release 11 -cp "$jarfile" -d classes ../*.java me/vanillawake/R.java
 d8 --min-api 26 --lib "$jarfile" --output . classes/me/vanillawake/*.class
-zip -q -r raw.apk classes.dex lib
+touch -t 200001010000 classes.dex lib/*/*.so
+zip -Xq raw.apk classes.dex lib/*/*.so
 zipalign -f -p 4 raw.apk aligned.apk
+if [[ ${1:-} == --unsigned ]]; then
+    exit 0
+fi
 key="${KEYSTORE:-$HOME/.android/debug.keystore}"
 args=()
 if [[ -n "${KEY_PASS_FILE:-}" ]]; then args=(--ks-pass "file:$KEY_PASS_FILE"); fi

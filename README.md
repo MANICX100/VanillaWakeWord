@@ -1,6 +1,9 @@
 # Vanilla Wake Word
 
+By Dan Kendall
+
 [![Release](https://img.shields.io/github/v/release/MANICX100/VanillaWakeWord)](https://github.com/MANICX100/VanillaWakeWord/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/MANICX100/VanillaWakeWord/total)](https://github.com/MANICX100/VanillaWakeWord/releases)
 [![Android 8+](https://img.shields.io/badge/Android-8%2B-green)](AndroidManifest.xml)
 [![NDK r27d](https://img.shields.io/badge/NDK-r27d-blue)](env.sh)
@@ -49,9 +52,15 @@ The Xiaomi ROM tested here also denied background starts through MIUIOP(10021). 
 
 ## Build and test
 
+For F-Droid packaging, run `./build.sh --unsigned` with the toolchain below. This produces `.build/aligned.apk` without a signing key. The script accepts an NDK installation through ANDROID_NDK_HOME.
+
 On Linux set JAVA_HOME to a JDK 21 installation and ANDROID_HOME to the Android SDK. Install platform 37.0, build tools 37.0.0, NDK 27.3.13750724, Bash, curl, 7z, zip and sha256sum. Run `./build.sh` with an existing standard Android debug keystore, or set KEYSTORE to a signing keystore and KEY_PASS_FILE to its password file. Output is `.build/VanillaWakeWord.apk`. Use a clean checkout for release builds.
 
 Run `./test.sh SERIAL` with espeak-ng, FFmpeg and an authorized ARM64 Android phone. It feeds synthetic samples to the same native detector, checks positive and negative matches, rejects unknown words and tests speech followed by quiet audio, silence alone and input loss. Test real speech and ROM launch restrictions separately.
+
+## License and dependencies
+
+Vanilla Wake Word is [MIT licensed](LICENSE). Keep the copyright and permission notice when distributing copies or substantial portions of the software.
 
 The C++ detector uses [AAudio](https://developer.android.com/ndk/guides/audio/aaudio/aaudio) and [Vosk](https://github.com/alphacep/vosk-api) through its C ABI. Java connects it to Android lifecycle, notifications, settings, package selection and UI. The bundled [US English 0.15 model](https://alphacephei.com/vosk/models) and Vosk Android 0.3.75 are from Alpha Cephei under [Apache 2.0](Apache-2.0.txt). Model copyright 2020 Alpha Cephei Inc. The build checks both downloads by SHA-256.
 
