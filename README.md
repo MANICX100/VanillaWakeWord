@@ -21,7 +21,9 @@ Open an assistant or app with one spoken English phrase. Recognition runs on the
 
 Select **Assistant · Google / Gemini**, tap **Enable Gemini microphone** and enable **Vanilla Wake Word · Gemini microphone** in Android Accessibility settings. Return and tap **Test Gemini microphone**. You should see the Gemini waveform. Allow microphone access for the Google app if prompted.
 
-This optional service has window-content access. It subscribes to no accessibility events. After an automatic Gemini launch or the test button, it checks the active window for up to five seconds and clicks only the microphone control inside the Google app’s Gemini chat. It saves no screen content and never presses Send. Gemini may require Stop or Send after dictation. Disable the service in Accessibility settings to open chat without automatic dictation.
+After a wake phrase, wait for the waveform and speak your request. On Android 10+ with concurrent microphone access, the offline detector listens for speech followed by a pause of roughly one to two seconds. The service then presses Gemini’s dictation Send button once. Nearby speech can count as a request. Long pauses can end a turn early. The **Test Gemini microphone** button starts dictation without automatic submission.
+
+This optional service has window-content access and subscribes to no accessibility events. It checks for the Gemini microphone for up to five seconds and monitors the same active dictation window for up to one minute. It stores no screen content. Leaving dictation, losing microphone access or timing out cancels automatic submission. You may need to tap Send on phones that mute background recording. Disable the service in Accessibility settings to open chat without automatic dictation.
 
 The Google app must handle https://gemini.google.com/app and expose the expected microphone control. App updates can change that control. The ordinary Google launcher entry still opens Google. The fallback notification opens chat for manual input.
 
@@ -47,7 +49,7 @@ The Xiaomi ROM tested here also denied background starts through MIUIOP(10021). 
 
 On Linux set JAVA_HOME to a JDK 21 installation and ANDROID_HOME to the Android SDK. Install platform 37.0, build tools 37.0.0, NDK 27.3.13750724, Bash, curl, 7z, zip and sha256sum. Run `./build.sh` with an existing standard Android debug keystore, or set KEYSTORE to a signing keystore and KEY_PASS_FILE to its password file. Output is `.build/VanillaWakeWord.apk`. Use a clean checkout for release builds.
 
-Run `./test.sh SERIAL` with espeak-ng, FFmpeg and an authorized ARM64 Android phone. It feeds synthetic samples to the same native detector, checks positive and negative matches and rejects unknown words. Test real speech and ROM launch restrictions separately.
+Run `./test.sh SERIAL` with espeak-ng, FFmpeg and an authorized ARM64 Android phone. It feeds synthetic samples to the same native detector, checks positive and negative matches, rejects unknown words and tests speech followed by quiet audio, silence alone and input loss. Test real speech and ROM launch restrictions separately.
 
 The C++ detector uses [AAudio](https://developer.android.com/ndk/guides/audio/aaudio/aaudio) and [Vosk](https://github.com/alphacep/vosk-api) through its C ABI. Java connects it to Android lifecycle, notifications, settings, package selection and UI. The bundled [US English 0.15 model](https://alphacephei.com/vosk/models) and Vosk Android 0.3.75 are from Alpha Cephei under [Apache 2.0](Apache-2.0.txt). Model copyright 2020 Alpha Cephei Inc. The build checks both downloads by SHA-256.
 

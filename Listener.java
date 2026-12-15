@@ -11,6 +11,10 @@ public final class Listener extends Service {
     static volatile String state = "Stopped";
     static volatile Listener current;
     private volatile boolean running;
+    volatile long geminiTurn;
+    private void finishGemini(long turn, boolean speech) {
+        GeminiMic.finish(this, turn, speech);
+    }
     private Thread worker;
     private Intent target;
     private String label;
@@ -154,6 +158,7 @@ public final class Listener extends Service {
 
     public void onDestroy() {
         running = false;
+        GeminiMic.cancel(this);
         if (worker != null) worker.interrupt();
         if (current == this) {
             current = null;

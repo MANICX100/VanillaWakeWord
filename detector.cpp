@@ -15,6 +15,8 @@ int vosk_recognizer_accept_waveform_s(Recognizer*, const short*, int);
 const char* vosk_recognizer_result(Recognizer*);
 const char* vosk_recognizer_partial_result(Recognizer*);
 void vosk_recognizer_reset(Recognizer*);
+void vosk_recognizer_set_endpointer_mode(Recognizer*, int);
+void vosk_recognizer_set_endpointer_delays(Recognizer*, float, float, float);
 void vosk_set_log_level(int);
 }
 
@@ -22,6 +24,8 @@ class Detector {
     std::unique_ptr<Model, decltype(&vosk_model_free)> model{nullptr, vosk_model_free};
     std::unique_ptr<Recognizer, decltype(&vosk_recognizer_free)> rec{nullptr, vosk_recognizer_free};
     std::string phrase;
+    int muted = 0;
+    int elapsed = 0;
 public:
     std::string init(const char* dir, const char* input) {
         vosk_set_log_level(-1);
@@ -41,6 +45,28 @@ public:
 
         rec.reset(vosk_recognizer_new_grm(model.get(), 16000, grammar.c_str()));
         return rec ? "" : "Cannot start recognizer.";
+    }
+    void dictating(bool enabled) {
+        vosk_recognizer_reset(rec.get());
+        muted = elapsed = 0;
+        // Keep Vosk's no-speech and max-duration endpoints beyond our own timeout.
+        if (enabled) vosk_recognizer_set_endpointer_delays(rec.get(), 70, 1.1f, 70);
+        else vosk_recognizer_set_endpointer_mode(rec.get(), 0);
+    }
+    int endpoint(const short* pcm, int count) {
+        // Android may zero a background recorder when the foreground app takes
+        // the mic. Losing audio is not evidence that the speaker finished.
+        for (int i = 0; i < count; ++i) {
+            muted = pcm[i] == 0 ? muted + 1 : 0;
+            if (muted >= 4800) return -1;
+        }
+        elapsed += count;
+        if (elapsed >= 60 * 16000) return -1;
+        int end = vosk_recognizer_accept_waveform_s(rec.get(), pcm, count);
+        if (end <= 0) return end;
+        const char* colon = strchr(vosk_recognizer_result(rec.get()), ':');
+        const char* text = colon ? strchr(colon, '"') : nullptr;
+        return text && text[1] && text[1] != '"' ? 1 : 0;
     }
     int feed(const short* pcm, int count) {
         int end = vosk_recognizer_accept_waveform_s(rec.get(), pcm, count);
@@ -63,7 +89,7 @@ public:
 };
 #ifdef TEST
 int main(int argc, char** argv) {
-    if (argc != 4) return 2;
+    if (argc != 4 && argc != 5) return 2;
     Detector d;
     auto error = d.init(argv[1], argv[2]);
     if (!error.empty()) { puts(error.c_str()); return 2; }
@@ -71,7 +97,13 @@ int main(int argc, char** argv) {
     if (!file) return 2;
     short samples[1600];
     int hits = 0;
+    if (argc == 5) d.dictating(true);
     while (auto n = fread(samples, 2, 1600, file)) {
+        if (argc == 5) {
+            int status = d.endpoint(samples, n);
+            if (status) { hits = status > 0; break; }
+            continue;
+        }
         int status = d.feed(samples, n);
         if (status < 0) { fclose(file); return 2; }
         hits += status;
@@ -89,6 +121,8 @@ Java_me_vanillawake_Listener_listen(JNIEnv* env, jobject self, jstring dir, jstr
     auto active = env->GetMethodID(cls, "active", "()Z");
     auto ready = env->GetMethodID(cls, "ready", "()V");
     auto trigger = env->GetMethodID(cls, "trigger", "()V");
+    auto turnField = env->GetFieldID(cls, "geminiTurn", "J");
+    auto finish = env->GetMethodID(cls, "finishGemini", "(JZ)V");
     Detector detector;
     auto path = env->GetStringUTFChars(dir, nullptr);
     auto phrase = env->GetStringUTFChars(input, nullptr);
@@ -117,12 +151,32 @@ Java_me_vanillawake_Listener_listen(JNIEnv* env, jobject self, jstring dir, jstr
         if (env->ExceptionCheck()) return nullptr;
         short pcm[1600];
         int stalls = 0;
+        jlong turn = 0;
+        bool finished = false;
         while (env->CallBooleanMethod(self, active)) {
             int n = AAudioStream_read(stream, pcm, 1600, 500000000);
             if (n == AAUDIO_ERROR_DISCONNECTED) break;
             if (!n && ++stalls < 6) continue;
             if (n <= 0) return env->NewStringUTF("Microphone interrupted. Start again.");
             stalls = 0;
+            jlong requested = env->GetLongField(self, turnField);
+            if (requested != turn) {
+                turn = requested;
+                detector.dictating(turn != 0);
+                finished = false;
+                skip = turn ? 0 : 16000;
+            }
+            if (turn) {
+                if (!finished) {
+                    int result = detector.endpoint(pcm, n);
+                    if (result != 0) {
+                        finished = true;
+                        env->CallVoidMethod(self, finish, turn, result > 0 ? JNI_TRUE : JNI_FALSE);
+                        if (env->ExceptionCheck()) return nullptr;
+                    }
+                }
+                continue;
+            }
             if (skip > 0) {
                 skip -= n;
                 continue;
@@ -138,6 +192,11 @@ Java_me_vanillawake_Listener_listen(JNIEnv* env, jobject self, jstring dir, jstr
                 if (!shared) break;
                 skip = 16000 * 4;
             }
+        }
+        if (turn) {
+            detector.dictating(false);
+            env->CallVoidMethod(self, finish, turn, JNI_FALSE);
+            if (env->ExceptionCheck()) return nullptr;
         }
     }
     return nullptr;

@@ -8,13 +8,16 @@ import android.view.accessibility.*;
 import android.widget.Toast;
 import java.util.List;
 
-/** One bounded microphone request per explicit Gemini launch. No event subscription. */
+/** One bounded dictation turn per wake phrase. No event subscription. */
 public final class GeminiMic extends AccessibilityService {
     static final String GOOGLE = "com.google.android.googlequicksearchbox";
     private static final String ID = GOOGLE + ":id/assistant_robin_";
     private static volatile GeminiMic instance;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long deadline;
+    private Listener owner;
+    private int window;
+    private boolean recording;
 
     static boolean enabled() { return instance != null; }
 
@@ -38,24 +41,87 @@ public final class GeminiMic extends AccessibilityService {
         GeminiMic service = instance;
         if (service != null) service.handler.post(() -> {
             if (instance != service) return;
+            service.clear();
+            service.owner = context instanceof Listener ? (Listener) context : null;
             service.deadline = SystemClock.elapsedRealtime() + 5000;
-            service.handler.removeCallbacks(service.retry);
             service.handler.postDelayed(service.retry, 250);
         });
     }
 
     private final Runnable retry = new Runnable() {
         public void run() {
-            if (instance != GeminiMic.this || SystemClock.elapsedRealtime() >= deadline) return;
+            if (instance != GeminiMic.this || SystemClock.elapsedRealtime() >= deadline ||
+                    (owner != null && owner != Listener.current)) { clear(); return; }
             AccessibilityNodeInfo root = getRootInActiveWindow();
             if (root != null) {
                 try {
-                    if (GOOGLE.equals(String.valueOf(root.getPackageName())) && clickMic(root)) return;
+                    if (GOOGLE.equals(String.valueOf(root.getPackageName())) && clickMic(root)) {
+                        if (owner == null || Build.VERSION.SDK_INT < 29) { clear(); return; }
+                        window = root.getWindowId();
+                        deadline = SystemClock.elapsedRealtime() + 2500;
+                        handler.postDelayed(checkRecording, 100);
+                        return;
+                    }
                 } finally { root.recycle(); }
             }
             handler.postDelayed(this, 180);
         }
     };
+
+    private void clear() {
+        handler.removeCallbacksAndMessages(null);
+        if (owner != null) owner.geminiTurn = 0;
+        owner = null;
+        recording = false;
+    }
+
+    static void cancel(Listener listener) {
+        if (instance != null && instance.owner == listener) instance.clear();
+    }
+
+    // This control exists only during dictation. Never use the ordinary chat Send button.
+    private boolean dictation(boolean submit) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            if (root.getWindowId() != window || !GOOGLE.equals(String.valueOf(root.getPackageName())))
+                return false;
+            List<AccessibilityNodeInfo> buttons = root.findAccessibilityNodeInfosByViewId(
+                ID + "input_manual_endpointing_send_button_compose");
+            try {
+                if (buttons.size() != 1 || !buttons.get(0).isVisibleToUser()) return false;
+                return !submit || clickButton(buttons.get(0), 3);
+            } finally {
+                for (AccessibilityNodeInfo button : buttons) button.recycle();
+            }
+        } finally { root.recycle(); }
+    }
+
+    private final Runnable checkRecording = new Runnable() {
+        public void run() {
+            long now = SystemClock.elapsedRealtime();
+            if (owner == null || owner != Listener.current || now >= deadline) { clear(); return; }
+            if (dictation(false)) {
+                if (!recording) {
+                    recording = true;
+                    owner.geminiTurn = now;
+                    deadline = now + 60000;
+                }
+            } else if (recording) { clear(); return; }
+            handler.postDelayed(this, recording ? 300 : 100);
+        }
+    };
+
+    static void finish(Listener listener, long turn, boolean speech) {
+        GeminiMic service = instance;
+        if (service != null) service.handler.post(() -> {
+            if (service.owner != listener || listener.geminiTurn != turn) return;
+            boolean send = speech && listener == Listener.current &&
+                SystemClock.elapsedRealtime() < service.deadline;
+            service.clear();
+            if (send) service.dictation(true);
+        });
+    }
 
     private boolean clickMic(AccessibilityNodeInfo root) {
         List<AccessibilityNodeInfo> buttons = root.findAccessibilityNodeInfosByViewId(
@@ -83,7 +149,7 @@ public final class GeminiMic extends AccessibilityService {
 
     protected void onServiceConnected() { instance = this; }
     public void onAccessibilityEvent(AccessibilityEvent event) {}
-    public void onInterrupt() { handler.removeCallbacksAndMessages(null); }
+    public void onInterrupt() { clear(); }
     public boolean onUnbind(Intent intent) {
         if (instance == this) instance = null;
         onInterrupt();

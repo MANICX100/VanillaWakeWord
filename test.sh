@@ -12,7 +12,20 @@ espeak-ng --stdout 'hey google. ... the weather is nice today. ... hey google. .
 dir="/data/local/tmp/vanillawake-$$"
 "${device[@]}" shell mkdir "$dir"
 trap '"${device[@]}" shell rm -r "$dir"' EXIT
+espeak-ng --stdout 'what is the weather tomorrow' |
+    ffmpeg -y -loglevel error -i - -af apad=pad_dur=3 -ar 16000 -f s16le prompt.pcm
+ffmpeg -y -loglevel error -f lavfi -i 'anoisesrc=r=16000:a=0.0005:d=10:seed=42' -f s16le quiet.pcm
+ffmpeg -y -loglevel error -f s16le -ar 16000 -i prompt.pcm -f s16le -ar 16000 -i quiet.pcm \
+    -filter_complex amix=inputs=2:duration=first:normalize=0 -f s16le spoken.pcm
 "${device[@]}" push testwake jni/arm64-v8a/libvosk.so assets/en wake.pcm "$dir/"
+"${device[@]}" push quiet.pcm spoken.pcm prompt.pcm "$dir/"
+for sample in quiet spoken prompt; do
+    hits=$("${device[@]}" shell "cd $dir && LD_LIBRARY_PATH=. ./testwake en 'hey google' $sample.pcm endpoint")
+    echo "$sample $hits"
+    expected='0 hits'
+    if [[ $sample == spoken ]]; then expected='1 hits'; fi
+    [[ $hits == "$expected" ]]
+done
 for pass in 1 2 3; do
     for phrase in 'hey google' 'hey vanilla'; do
         hits=$("${device[@]}" shell "cd $dir && LD_LIBRARY_PATH=. ./testwake en '$phrase' wake.pcm")
