@@ -12,7 +12,7 @@ Open an assistant or app with one spoken English phrase. Recognition runs on the
 [Download the signed APK](https://github.com/MANICX100/VanillaWakeWord/releases/latest/download/VanillaWakeWord.apk) for Android 8 or later on ARM, ARM64, x86 or x86-64. Allow installation from the app you use to open it. With USB debugging and one authorized device, you can also run `adb install -r VanillaWakeWord.apk`.
 
 1. Enter a phrase such as **hey google**. Distinctive multiword phrases work best. The offline US English dictionary limits the words you can use.
-2. Select an **Assistant** entry for voice interaction or a normal launcher entry to open the app. Google decides whether the Google action leads to Gemini. The app leaves your system assistant setting alone.
+2. Select an **Assistant** entry for voice interaction or a normal launcher entry to open the app. **Assistant · Amazon Alexa** starts Alexa's voice-command activity when available, falling back to its standard assistant screen. Google decides whether the Google action leads to Gemini. The app leaves your system assistant setting alone.
 3. Allow display over other apps for automatic launch. Otherwise tap the detection notification. Grant microphone and notification access and tap **Start listening**. Allow a moment for the local model to load.
 4. Speak the phrase, then wait for the assistant before speaking your request. The listener discards four seconds of input after each match on Android 10+. Android 8 and 9 release the mic for ten seconds. A tap notification is also available for 30 seconds if automatic launch fails.
 5. Stop from the app or notification before changing the phrase or target. Appearance follows the system by default. Dark uses a pure black background.

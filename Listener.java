@@ -47,6 +47,16 @@ public final class Listener extends Service {
         if (running) return START_STICKY;
         SharedPreferences prefs = getSharedPreferences("wake", 0);
         target = destination(prefs);
+        // Alexa's ASSIST activity can open a keyboard even with Hands-free enabled.
+        // Keep ordinary launcher selections and older Alexa versions unchanged.
+        if (target != null && Intent.ACTION_ASSIST.equals(target.getAction()) &&
+                "com.amazon.dee.app".equals(target.getComponent().getPackageName())) {
+            Intent voice = new Intent(Intent.ACTION_VOICE_COMMAND)
+                .setPackage("com.amazon.dee.app").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ComponentName command = voice.resolveActivity(getPackageManager());
+            if (command != null && "com.amazon.dee.app".equals(command.getPackageName()))
+                target = voice.setComponent(command);
+        }
         label = prefs.getString("label", "");
         String phrase = prefs.getString("phrase", "");
         notifications = getSystemService(NotificationManager.class);
