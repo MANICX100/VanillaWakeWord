@@ -1,0 +1,1 @@
+Preserve ZIP alignment when signing so F-Droid can verify the APK against a rebuild.

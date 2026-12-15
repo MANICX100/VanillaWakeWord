@@ -45,5 +45,5 @@ key="${KEYSTORE:-$HOME/.android/debug.keystore}"
 args=()
 if [[ -n "${KEY_PASS_FILE:-}" ]]; then args=(--ks-pass "file:$KEY_PASS_FILE"); fi
 if [[ -z "${KEYSTORE:-}" ]]; then args=(--ks-pass pass:android); fi
-apksigner sign --ks "$key" "${args[@]}" --out VanillaWakeWord.apk aligned.apk
+apksigner sign --alignment-preserved true --v1-signing-enabled false --ks "$key" "${args[@]}" --out VanillaWakeWord.apk aligned.apk
 apksigner verify VanillaWakeWord.apk
