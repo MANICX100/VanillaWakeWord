@@ -18,7 +18,7 @@ public final class Main extends Activity {
     private SharedPreferences prefs;
     private LinearLayout body;
     private EditText phrase;
-    private TextView status, target, toggle, overlay;
+    private TextView status, target, toggle, overlay, gemini;
     private int ink, muted, accent, surface, bg;
     private boolean dark;
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
@@ -96,6 +96,14 @@ public final class Main extends Activity {
         row("Use two or three distinct English words to reduce accidental launches.", 14, muted, 4);
         row("Open when heard", 16, ink, 22);
         target = button("", v -> choose());
+        gemini = button("", v -> {
+            if (GeminiMic.enabled()) GeminiMic.open(this);
+            else new AlertDialog.Builder(this).setTitle("Gemini microphone")
+                .setMessage(R.string.gemini_help)
+                .setPositiveButton("Accessibility settings", (d, i) ->
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+                .setNegativeButton("Cancel", null).show();
+        });
         toggle = button("", v -> {
             if (Listener.current != null) stopService(new Intent(this, Listener.class));
             else start();
@@ -152,7 +160,7 @@ public final class Main extends Activity {
                 String name = info.loadLabel(pm).toString();
                 if (assist) {
                     assistants++;
-                    if (a.packageName.equals("com.google.android.googlequicksearchbox")) name = "Google / Gemini";
+                    if (a.packageName.equals(GeminiMic.GOOGLE)) name = "Google / Gemini";
                     if (a.packageName.equals("com.amazon.dee.app")) name = "Amazon Alexa";
                 }
                 labels.add((assist ? "Assistant · " : "") + name);
@@ -201,6 +209,8 @@ public final class Main extends Activity {
         status.setText(Listener.state);
         target.setText(prefs.getString("label", "Choose assistant or app") + "  ›");
         target.setEnabled(!on);
+        gemini.setVisibility(GeminiMic.selected(Listener.destination(prefs)) ? View.VISIBLE : View.GONE);
+        gemini.setText(GeminiMic.enabled() ? "Test Gemini microphone" : "Enable Gemini microphone");
         phrase.setEnabled(!on);
         toggle.setText(on ? "Stop listening" : "Start listening");
         overlay.setText(Settings.canDrawOverlays(this) ? "Automatic launch allowed" : "Allow automatic launch");

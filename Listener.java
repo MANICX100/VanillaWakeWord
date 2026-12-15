@@ -47,6 +47,7 @@ public final class Listener extends Service {
         if (running) return START_STICKY;
         SharedPreferences prefs = getSharedPreferences("wake", 0);
         target = destination(prefs);
+        if (GeminiMic.selected(target)) target = GeminiMic.chat();
         // Alexa's ASSIST activity can open a keyboard even with Hands-free enabled.
         // Keep ordinary launcher selections and older Alexa versions unchanged.
         if (target != null && Intent.ACTION_ASSIST.equals(target.getAction()) &&
@@ -136,7 +137,8 @@ public final class Listener extends Service {
             notifications.notify(1, notification(state));
         }
         if (Settings.canDrawOverlays(this)) {
-            try { startActivity(target); } catch (RuntimeException ignored) { /* Offer manual launch below. */ }
+            if (GeminiMic.GOOGLE.equals(target.getPackage())) GeminiMic.open(this);
+            else try { startActivity(target); } catch (RuntimeException ignored) { /* Offer manual launch below. */ }
         }
         // Some ROMs silently discard a background launch even with overlay access.
         PendingIntent tap = PendingIntent.getActivity(this, 3, target,
