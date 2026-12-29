@@ -15,20 +15,32 @@ Open an assistant or app with one spoken English phrase. Recognition runs on the
 [Download the signed APK](https://github.com/MANICX100/VanillaWakeWord/releases/latest/download/VanillaWakeWord.apk) for Android 8 or later on ARM, ARM64, x86 or x86-64. Allow installation from the app you use to open it. With USB debugging and one authorized device, you can also run `adb install -r VanillaWakeWord.apk`.
 
 1. Enter a phrase such as **hey google**. Distinctive multiword phrases work best. The offline US English dictionary limits the words you can use.
-2. Select an **Assistant** entry for voice interaction or a normal launcher entry to open the app. **Assistant · Amazon Alexa** starts Alexa's voice-command activity when available, falling back to its standard assistant screen. **Assistant · Google / Gemini** opens Gemini chat in the Google app. See below for automatic microphone setup. The app leaves your system assistant setting alone.
+2. Select an **Assistant** entry for voice interaction or a normal launcher entry to open the app. **Assistant · Amazon Alexa** starts Alexa's voice-command activity when available, falling back to its standard assistant screen. **Assistant · Google / Gemini** opens Gemini chat in the Google app. See below for automatic microphone setup. **Assistant · ChatGPT** and **Assistant · Claude** start voice mode after the setup below. Choose **Kvaesitso** to open apps by name. The app leaves your system assistant setting alone.
 3. Allow display over other apps for automatic launch. Otherwise tap the detection notification. Grant microphone and notification access and tap **Start listening**. Allow a moment for the local model to load.
 4. Speak the phrase, then wait for the assistant before speaking your request. The listener discards four seconds of input after each match on Android 10+. Android 8 and 9 release the mic for ten seconds. A tap notification is also available for 30 seconds if automatic launch fails.
 5. Stop from the app or notification before changing the phrase or target. Appearance follows the system by default. Dark uses a pure black background.
 
+## Open apps by name with Kvaesitso
+
+Select either [Kvaesitso](https://github.com/MM2-0/Kvaesitso) entry. After the wake phrase, Kvaesitso opens and the offline detector listens for an app name for up to eight seconds. Say **YouTube** or **open YouTube** and pause. The longest matching name wins, so **Google Maps** does not open Google. If nothing matches, Kvaesitso stays open.
+
+Names must use words from the US English dictionary or letters and digits. Names such as WhatsApp and ChatGPT are split into words. Names with other words or accented letters cannot be matched. This needs the same background launch access as the wake phrase.
+
+## ChatGPT and Claude voice mode
+
+Select **Assistant · ChatGPT** or **Assistant · Claude**, tap **Enable ChatGPT voice mode** or **Enable Claude voice mode** and enable **Vanilla Wake Word · Assistant microphone** in Android Accessibility settings. Return and tap the **Test** button. Allow microphone access for the assistant if prompted.
+
+The service opens the assistant and presses its voice button once. It looks for the button by its label for up to ten seconds and saves no conversation text. The assistant must be displayed in English. App updates can change the button. Without the service, Claude opens at its home screen and ChatGPT starts voice mode only if it was not already running.
+
 ## Gemini microphone
 
-Select **Assistant · Google / Gemini**, tap **Enable Gemini microphone** and enable **Vanilla Wake Word · Gemini microphone** in Android Accessibility settings. Return and tap **Test Gemini microphone**. You should see the Gemini waveform. Allow microphone access for the Google app if prompted.
+Select **Assistant · Google / Gemini**, tap **Enable Gemini microphone** and enable **Vanilla Wake Word · Assistant microphone** in Android Accessibility settings. Return and tap **Test Gemini microphone**. You should see the Gemini waveform. Allow microphone access for the Google app if prompted.
 
 After a wake phrase, wait for the waveform and speak your request. On Android 10+ with concurrent microphone access, the offline detector listens for speech followed by a pause of roughly one to two seconds. The service then presses Gemini’s dictation Send button once. Nearby speech can count as a request. Long pauses can end a turn early. The **Test Gemini microphone** button starts dictation without automatic submission.
 
 When the answer appears, the service uses Gemini’s **Listen** control to read it aloud. Wait for playback to finish and the microphone waveform to return, then ask a follow-up without repeating the wake phrase. Each spoken follow-up uses the same automatic submission. Leave Gemini or stop listening to end the conversation. The app respects your media volume.
 
-This optional service has window-content access and subscribes to no accessibility events. It checks for the microphone for up to five seconds, allows one minute per dictation, waits up to 90 seconds for a response and monitors playback for up to five minutes. It identifies controls in the same window without saving conversation text. If it cannot confirm playback has finished, it leaves the microphone closed. You may need to tap Send on phones that mute background recording. Disable the service in Accessibility settings to open chat without automatic dictation.
+This optional service has window-content access. Android notifies it when a Google, ChatGPT or Claude window opens, which keeps its view of the current screen accurate. It checks for the microphone for up to five seconds, allows one minute per dictation, waits up to 90 seconds for a response and monitors playback for up to five minutes. It identifies controls in the same window without saving conversation text. If it cannot confirm playback has finished, it leaves the microphone closed. You may need to tap Send on phones that mute background recording. Disable the service in Accessibility settings to open chat without automatic dictation.
 
 The Google app must handle https://gemini.google.com/app and expose the expected microphone control. App updates can change that control. The ordinary Google launcher entry still opens Google. The fallback notification opens chat for manual input.
 
@@ -56,7 +68,7 @@ For F-Droid packaging, run `./build.sh --unsigned` with the toolchain below. Thi
 
 On Linux set JAVA_HOME to a JDK 21 installation and ANDROID_HOME to the Android SDK. Install platform 37.0, build tools 37.0.0, NDK 27.3.13750724, Bash, curl, 7z, zip and sha256sum. Run `./build.sh` with an existing standard Android debug keystore, or set KEYSTORE to a signing keystore and KEY_PASS_FILE to its password file. Output is `.build/VanillaWakeWord.apk`. Use a clean checkout for release builds.
 
-Run `./test.sh SERIAL` with espeak-ng, FFmpeg and an authorized ARM64 Android phone. It feeds synthetic samples to the same native detector, checks positive and negative matches, rejects unknown words and tests speech followed by quiet audio, silence alone and input loss. Test real speech and ROM launch restrictions separately.
+Run `./test.sh SERIAL` with espeak-ng, FFmpeg and an authorized ARM64 Android phone. It feeds synthetic samples to the same native detector, checks positive and negative matches, rejects unknown words and tests spoken app names, speech followed by quiet audio, silence alone and input loss. Test real speech and ROM launch restrictions separately.
 
 ## License and dependencies
 

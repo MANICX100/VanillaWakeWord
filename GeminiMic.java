@@ -2,6 +2,7 @@ package me.vanillawake;
 
 import android.accessibilityservice.AccessibilityService;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.*;
@@ -9,14 +10,16 @@ import android.view.accessibility.*;
 import android.widget.Toast;
 import java.util.List;
 
-/** Hands-free turns stay within the Gemini window opened by a wake phrase. */
+/** Starts ChatGPT and Claude voice mode, and keeps hands-free Gemini turns in the window a wake phrase opened. */
 public final class GeminiMic extends AccessibilityService {
     static final String GOOGLE = "com.google.android.googlequicksearchbox";
     private static final String ID = GOOGLE + ":id/assistant_robin_";
+    static final String CLAUDE = "com.anthropic.claude", CHATGPT = "com.openai.chatgpt";
     private static volatile GeminiMic instance;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long deadline;
     private Listener owner;
+    private String voiceApp;
     private int window;
     private boolean recording;
     private enum Phase { REPLY, STARTING, SPEAKING, QUIET }
@@ -27,21 +30,32 @@ public final class GeminiMic extends AccessibilityService {
 
     static boolean enabled() { return instance != null; }
 
-    static boolean selected(Intent intent) {
-        return intent != null && Intent.ACTION_ASSIST.equals(intent.getAction())
-            && intent.getComponent() != null && GOOGLE.equals(intent.getComponent().getPackageName());
+    /** Replace a selected assistant with its voice entry point. Other choices are unchanged. */
+    static Intent voice(Intent intent, PackageManager pm) {
+        if (intent == null || !Intent.ACTION_ASSIST.equals(intent.getAction())) return intent;
+        String app = intent.getComponent().getPackageName(), link;
+        if (app.equals(GOOGLE)) link = "https://gemini.google.com/app";
+        else if (app.equals(CHATGPT)) link = "https://chatgpt.com/voice";
+        else return app.equals(CLAUDE) ? intent.setPackage(CLAUDE) : intent;
+        Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse(link))
+            .setPackage(app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return app.equals(GOOGLE) || open.resolveActivity(pm) != null ? open : intent;
     }
 
-    static Intent chat() {
-        return new Intent(Intent.ACTION_VIEW, Uri.parse("https://gemini.google.com/app"))
-            .setPackage(GOOGLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    /** Whether this service presses the microphone after opening the intent. */
+    static boolean controls(Intent intent) {
+        String app = intent == null ? null : intent.getPackage();
+        return GOOGLE.equals(app) || CLAUDE.equals(app) || CHATGPT.equals(app);
     }
 
-    static void open(Context context) {
+    static void open(Context context, Intent intent) {
+        String app = GOOGLE.equals(intent.getPackage()) ? null : intent.getPackage();
         try {
-            context.startActivity(chat());
+            context.startActivity(intent);
         } catch (ActivityNotFoundException | SecurityException unavailable) {
-            Toast.makeText(context, "Update the Google app to open Gemini.", Toast.LENGTH_LONG).show();
+            // The listener thread cannot show a toast. Its notification offers a manual launch.
+            if (!(context instanceof Listener)) Toast.makeText(context, app != null ? "Update the assistant to use voice mode." :
+                "Update the Google app to open Gemini.", Toast.LENGTH_LONG).show();
             return;
         }
         GeminiMic service = instance;
@@ -49,7 +63,8 @@ public final class GeminiMic extends AccessibilityService {
             if (instance != service) return;
             service.clear();
             service.owner = context instanceof Listener ? (Listener) context : null;
-            service.deadline = SystemClock.elapsedRealtime() + 5000;
+            service.voiceApp = app;
+            service.deadline = SystemClock.elapsedRealtime() + (app != null ? 10000 : 5000);
             service.handler.postDelayed(service.retry, 250);
         });
     }
@@ -61,7 +76,12 @@ public final class GeminiMic extends AccessibilityService {
             AccessibilityNodeInfo root = getRootInActiveWindow();
             if (root != null) {
                 try {
-                    if (GOOGLE.equals(String.valueOf(root.getPackageName())) && clickMic(root)) {
+                    if (voiceApp != null) {
+                        if (voiceApp.equals(String.valueOf(root.getPackageName())) && startVoice(root)) {
+                            clear();
+                            return;
+                        }
+                    } else if (GOOGLE.equals(String.valueOf(root.getPackageName())) && clickMic(root)) {
                         if (owner == null || Build.VERSION.SDK_INT < 29) { clear(); return; }
                         window = root.getWindowId();
                         awaitRecording();
@@ -223,6 +243,33 @@ public final class GeminiMic extends AccessibilityService {
             if (phase != null) handler.postDelayed(this, phase == Phase.STARTING ? 100 : 300);
         }
     };
+
+    // Neither app exposes view IDs, and Compose ignores text searches, so walk the
+    // tree for a control's label. Returns true once voice mode is started or active.
+    private boolean startVoice(AccessibilityNodeInfo node) {
+        String label = String.valueOf(node.getContentDescription());
+        // A cold ChatGPT starts voice mode from its link. A running one ignores the link.
+        if (voiceApp.equals(CHATGPT) && label.equals("End")) return true;
+        if (label.equals(voiceApp.equals(CHATGPT) ? "Start a voice conversation" : "Voice Mode")) {
+            return clickAncestor(node, 4);
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            try { if (startVoice(child)) return true; }
+            finally { child.recycle(); }
+        }
+        return false;
+    }
+
+    // ChatGPT labels an icon nested inside its button.
+    private boolean clickAncestor(AccessibilityNodeInfo node, int depth) {
+        if (clickButton(node, 0)) return true;
+        AccessibilityNodeInfo parent = depth == 0 || node.isClickable() ? null : node.getParent();
+        if (parent == null) return false;
+        try { return clickAncestor(parent, depth - 1); }
+        finally { parent.recycle(); }
+    }
 
     private boolean clickMic(AccessibilityNodeInfo root) {
         List<AccessibilityNodeInfo> buttons = root.findAccessibilityNodeInfosByViewId(

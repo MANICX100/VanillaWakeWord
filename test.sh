@@ -26,6 +26,26 @@ for sample in quiet spoken prompt; do
     if [[ $sample == spoken ]]; then expected='1 hits'; fi
     [[ $hits == "$expected" ]]
 done
+apps=(YouTube 'YouTube Music' Google 'Google Maps' ChatGPT WhatsApp Kvaesitso Camera)
+number=0
+while IFS='|' read -r words expected; do
+    number=$((number + 1))
+    espeak-ng --stdout "$words" |
+        ffmpeg -y -loglevel error -i - -af apad=pad_dur=3 -ar 16000 -f s16le name.pcm
+    ffmpeg -y -loglevel error -f s16le -ar 16000 -i name.pcm -f s16le -ar 16000 -i quiet.pcm \
+        -filter_complex amix=inputs=2:duration=first:normalize=0 -f s16le "app$number.pcm"
+    "${device[@]}" push "app$number.pcm" "$dir/" </dev/null
+    chosen=$("${device[@]}" shell "cd $dir && LD_LIBRARY_PATH=. ./testwake en 'hey google' app$number.pcm apps ${apps[*]@Q}" </dev/null)
+    chosen=$(sed -n 's/^chose //p' <<<"$chosen")
+    echo "$words -> ${chosen:-none}"
+    [[ $chosen == "$expected" ]]
+done <<'NAMES'
+open youtube|YouTube
+google maps|Google Maps
+chat g p t|ChatGPT
+whats app|WhatsApp
+the weather is nice today|
+NAMES
 for pass in 1 2 3; do
     for phrase in 'hey google' 'hey vanilla'; do
         hits=$("${device[@]}" shell "cd $dir && LD_LIBRARY_PATH=. ./testwake en '$phrase' wake.pcm")

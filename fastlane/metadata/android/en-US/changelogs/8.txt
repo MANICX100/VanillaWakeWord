@@ -1,0 +1,1 @@
+Start voice mode when Claude or ChatGPT opens as an assistant. With Kvaesitso, say an app name after the wake phrase to open that app. The accessibility service now finds the assistant on screen more reliably.

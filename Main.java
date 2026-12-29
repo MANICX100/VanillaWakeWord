@@ -97,8 +97,9 @@ public final class Main extends Activity {
         row("Open when heard", 16, ink, 22);
         target = button("", v -> choose());
         gemini = button("", v -> {
-            if (GeminiMic.enabled()) GeminiMic.open(this);
-            else new AlertDialog.Builder(this).setTitle("Gemini microphone")
+            Intent voice = GeminiMic.voice(Listener.destination(prefs), getPackageManager());
+            if (GeminiMic.enabled()) GeminiMic.open(this, voice);
+            else new AlertDialog.Builder(this).setTitle("Assistant microphone")
                 .setMessage(R.string.gemini_help)
                 .setPositiveButton("Accessibility settings", (d, i) ->
                     startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
@@ -209,8 +210,11 @@ public final class Main extends Activity {
         status.setText(Listener.state);
         target.setText(prefs.getString("label", "Choose assistant or app") + "  ›");
         target.setEnabled(!on);
-        gemini.setVisibility(GeminiMic.selected(Listener.destination(prefs)) ? View.VISIBLE : View.GONE);
-        gemini.setText(GeminiMic.enabled() ? "Test Gemini microphone" : "Enable Gemini microphone");
+        Intent voice = GeminiMic.voice(Listener.destination(prefs), getPackageManager());
+        gemini.setVisibility(GeminiMic.controls(voice) ? View.VISIBLE : View.GONE);
+        gemini.setText((GeminiMic.enabled() ? "Test " : "Enable ") +
+            (voice == null || GeminiMic.GOOGLE.equals(voice.getPackage()) ? "Gemini microphone" :
+                GeminiMic.CLAUDE.equals(voice.getPackage()) ? "Claude voice mode" : "ChatGPT voice mode"));
         phrase.setEnabled(!on);
         toggle.setText(on ? "Stop listening" : "Start listening");
         overlay.setText(Settings.canDrawOverlays(this) ? "Automatic launch allowed" : "Allow automatic launch");

@@ -2,9 +2,12 @@ package me.vanillawake;
 
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.os.*;
 import android.provider.Settings;
 import java.io.*;
+import java.util.*;
 
 public final class Listener extends Service {
     static { System.loadLibrary("wake"); }
@@ -18,8 +21,11 @@ public final class Listener extends Service {
     private Thread worker;
     private Intent target;
     private String label;
+    private boolean launcher;
+    private final List<ComponentName> apps = new ArrayList<>();
+    private String[] names;
     private NotificationManager notifications;
-    private native String listen(String path, String phrase);
+    private native String listen(String path, String phrase, boolean launcher);
 
     public IBinder onBind(Intent intent) { return null; }
 
@@ -51,7 +57,8 @@ public final class Listener extends Service {
         if (running) return START_STICKY;
         SharedPreferences prefs = getSharedPreferences("wake", 0);
         target = destination(prefs);
-        if (GeminiMic.selected(target)) target = GeminiMic.chat();
+        launcher = target != null && target.getComponent().getPackageName().startsWith("de.mm20.launcher2.");
+        target = GeminiMic.voice(target, getPackageManager());
         // Alexa's ASSIST activity can open a keyboard even with Hands-free enabled.
         // Keep ordinary launcher selections and older Alexa versions unchanged.
         if (target != null && Intent.ACTION_ASSIST.equals(target.getAction()) &&
@@ -112,7 +119,7 @@ public final class Listener extends Service {
         String error = null;
         try {
             lock.acquire();
-            error = listen(model(this), phrase);
+            error = listen(model(this), phrase, launcher);
         } catch (IOException e) {
             error = "Cannot unpack model. Check free storage.";
         } catch (RuntimeException e) {
@@ -134,26 +141,50 @@ public final class Listener extends Service {
         notifications.notify(1, notification(state + " offline"));
     }
 
-    private void trigger() {
-        if (!active()) return;
-        if (Build.VERSION.SDK_INT < 29) {
+    private String[] trigger() {
+        if (!active()) return null;
+        if (!launcher && Build.VERSION.SDK_INT < 29) {
             state = "Heard you · microphone paused";
             notifications.notify(1, notification(state));
         }
-        if (Settings.canDrawOverlays(this)) {
-            if (GeminiMic.GOOGLE.equals(target.getPackage())) GeminiMic.open(this);
-            else try { startActivity(target); } catch (RuntimeException ignored) { /* Offer manual launch below. */ }
-        }
-        // Some ROMs silently discard a background launch even with overlay access.
-        PendingIntent tap = PendingIntent.getActivity(this, 3, target,
-            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        notifications.notify(2, new Notification.Builder(this, "matches")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Open " + label)
-            .setContentText("Wake phrase detected").setContentIntent(tap).setAutoCancel(true)
-            .setTimeoutAfter(30000).build());
+        open(target, label);
+        if (launcher) return appNames();
         if (Build.VERSION.SDK_INT < 29) {
             try { Thread.sleep(10000); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
         }
+        return null;
+    }
+
+    private String[] appNames() {
+        PackageManager pm = getPackageManager();
+        apps.clear();
+        List<String> labels = new ArrayList<>();
+        for (ResolveInfo info : pm.queryIntentActivities(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+            if (!info.activityInfo.exported) continue;
+            apps.add(new ComponentName(info.activityInfo.packageName, info.activityInfo.name));
+            labels.add(info.loadLabel(pm).toString());
+        }
+        return names = labels.toArray(new String[0]);
+    }
+
+    private void openApp(int index) {
+        if (active()) open(Intent.makeMainActivity(apps.get(index))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED), names[index]);
+    }
+
+    private void open(Intent intent, String name) {
+        if (Settings.canDrawOverlays(this)) {
+            if (GeminiMic.controls(intent)) GeminiMic.open(this, intent);
+            else try { startActivity(intent); } catch (RuntimeException ignored) { /* Offer manual launch below. */ }
+        }
+        // Some ROMs silently discard a background launch even with overlay access.
+        PendingIntent tap = PendingIntent.getActivity(this, 3, intent,
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        notifications.notify(2, new Notification.Builder(this, "matches")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Open " + name)
+            .setContentText("Wake phrase detected").setContentIntent(tap).setAutoCancel(true)
+            .setTimeoutAfter(30000).build());
     }
 
     public void onDestroy() {

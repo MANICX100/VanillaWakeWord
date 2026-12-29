@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <cstring>
 #include <sstream>
 #include <cstdio>
+#include <vector>
 extern "C" {
 struct Model;
 struct Recognizer;
@@ -14,6 +16,7 @@ void vosk_recognizer_free(Recognizer*);
 int vosk_recognizer_accept_waveform_s(Recognizer*, const short*, int);
 const char* vosk_recognizer_result(Recognizer*);
 const char* vosk_recognizer_partial_result(Recognizer*);
+const char* vosk_recognizer_final_result(Recognizer*);
 void vosk_recognizer_reset(Recognizer*);
 void vosk_recognizer_set_endpointer_mode(Recognizer*, int);
 void vosk_recognizer_set_endpointer_delays(Recognizer*, float, float, float);
@@ -22,11 +25,93 @@ void vosk_set_log_level(int);
 
 class Detector {
     std::unique_ptr<Model, decltype(&vosk_model_free)> model{nullptr, vosk_model_free};
-    std::unique_ptr<Recognizer, decltype(&vosk_recognizer_free)> rec{nullptr, vosk_recognizer_free};
+    using Speech = std::unique_ptr<Recognizer, decltype(&vosk_recognizer_free)>;
+    Speech rec{nullptr, vosk_recognizer_free};
+    Speech apps{nullptr, vosk_recognizer_free};
+    std::vector<std::string> names;
+    int remaining = 0;
     std::string phrase;
     int muted = 0;
     int elapsed = 0;
+    bool known(const std::string& word) { return vosk_model_find_word(model.get(), word.c_str()) >= 0; }
+    // Spell one label word with dictionary words, such as ChatGPT, WhatsApp or VLC.
+    std::string spell(const std::string& word) {
+        std::string lower, camel, best;
+        bool upper = true, parts = true;
+        for (char c : word) {
+            bool capital = c >= 'A' && c <= 'Z';
+            char small = capital ? c + 32 : c;
+            if (capital && !camel.empty()) camel += ' ';
+            lower += small;
+            camel += small;
+            upper &= capital;
+        }
+        if (known(lower)) return lower;
+        std::istringstream split(camel);
+        for (std::string part; split >> part;) parts &= known(part);
+        // Spell out short acronyms, but not a longer name in capitals.
+        if (parts && (!upper || lower.size() < 5)) return camel;
+        // Prefer the most balanced pair to avoid splits such as "s potify".
+        for (size_t i = 3, shorter = 0; i + 3 <= lower.size(); ++i) {
+            size_t size = std::min(i, lower.size() - i);
+            if (size > shorter && known(lower.substr(0, i)) && known(lower.substr(i))) {
+                best = lower.substr(0, i) + ' ' + lower.substr(i);
+                shorter = size;
+            }
+        }
+        return best;
+    }
 public:
+    std::string speakable(const char* label) {
+        static const char* digits[] = {"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"};
+        std::string result, word;
+        for (const char* p = label;; ++p) {
+            char c = *p;
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c == '\'' && !word.empty())) {
+                word += c;
+                continue;
+            }
+            std::string spoken;
+            if (!word.empty() && (spoken = spell(word)).empty()) return "";
+            word.clear();
+            if (!spoken.empty()) result += (result.empty() ? "" : " ") + spoken;
+            if (c >= '0' && c <= '9') result += (result.empty() ? "" : " ") + std::string(digits[c - '0']);
+            if (c & 0x80) return "";
+            if (!c) return result;
+        }
+    }
+    // Listen for one app name for up to eight seconds.
+    bool choose(const std::vector<std::string>& labels) {
+        names.clear();
+        std::string grammar = "[\"[unk]\",\"open\",\"launch\"";
+        for (auto& label : labels) {
+            names.push_back(speakable(label.c_str()));
+            if (!names.back().empty()) grammar += ",\"" + names.back() + '"';
+        }
+        apps.reset(vosk_recognizer_new_grm(model.get(), 16000, (grammar + ']').c_str()));
+        if (!apps) return false;
+        vosk_recognizer_set_endpointer_delays(apps.get(), 9, 0.6f, 9);
+        remaining = 8 * 16000;
+        return true;
+    }
+    bool choosing() const { return !!apps; }
+    // Return the longest name heard, or -1. Choosing ends on a match or timeout.
+    int choice(const short* pcm, int count) {
+        int end = vosk_recognizer_accept_waveform_s(apps.get(), pcm, count);
+        remaining -= count;
+        if (end == 0 && remaining > 0) return -1;
+        const char* colon = end < 0 ? nullptr : strchr(end ? vosk_recognizer_result(apps.get()) :
+                                                         vosk_recognizer_final_result(apps.get()), ':');
+        const char* start = colon ? strchr(colon, '"') : nullptr;
+        const char* stop = start ? strchr(start + 1, '"') : nullptr;
+        std::string heard = stop ? ' ' + std::string(start + 1, stop) + ' ' : "";
+        int found = -1;
+        for (size_t i = 0; i < names.size(); ++i)
+            if (!names[i].empty() && heard.find(' ' + names[i] + ' ') != std::string::npos &&
+                (found < 0 || names[i].size() > names[found].size())) found = i;
+        if (found >= 0 || end < 0 || remaining <= 0) apps.reset();
+        return found;
+    }
     std::string init(const char* dir, const char* input) {
         vosk_set_log_level(-1);
         model.reset(vosk_model_new(dir));
@@ -89,16 +174,27 @@ public:
 };
 #ifdef TEST
 int main(int argc, char** argv) {
-    if (argc != 4 && argc != 5) return 2;
+    if (argc < 4) return 2;
+    std::vector<std::string> labels(argv + std::min(argc, 5), argv + argc);
     Detector d;
     auto error = d.init(argv[1], argv[2]);
     if (!error.empty()) { puts(error.c_str()); return 2; }
+    if (argc > 5) {
+        for (auto& label : labels) printf("%s = %s\n", label.c_str(), d.speakable(label.c_str()).c_str());
+        if (!d.choose(labels)) return 2;
+    }
     FILE* file = fopen(argv[3], "rb");
     if (!file) return 2;
     short samples[1600];
     int hits = 0;
     if (argc == 5) d.dictating(true);
     while (auto n = fread(samples, 2, 1600, file)) {
+        if (argc > 5) {
+            int app = d.choice(samples, n);
+            if (app >= 0) printf("chose %s\n", labels[app].c_str());
+            if (!d.choosing()) break;
+            continue;
+        }
         if (argc == 5) {
             int status = d.endpoint(samples, n);
             if (status) { hits = status > 0; break; }
@@ -116,11 +212,12 @@ int main(int argc, char** argv) {
 #include <aaudio/AAudio.h>
 #include <android/api-level.h>
 extern "C" JNIEXPORT jstring JNICALL
-Java_me_vanillawake_Listener_listen(JNIEnv* env, jobject self, jstring dir, jstring input) {
+Java_me_vanillawake_Listener_listen(JNIEnv* env, jobject self, jstring dir, jstring input, jboolean launcher) {
     auto cls = env->GetObjectClass(self);
     auto active = env->GetMethodID(cls, "active", "()Z");
     auto ready = env->GetMethodID(cls, "ready", "()V");
-    auto trigger = env->GetMethodID(cls, "trigger", "()V");
+    auto trigger = env->GetMethodID(cls, "trigger", "()[Ljava/lang/String;");
+    auto openApp = env->GetMethodID(cls, "openApp", "(I)V");
     auto turnField = env->GetFieldID(cls, "geminiTurn", "J");
     auto finish = env->GetMethodID(cls, "finishGemini", "(JZ)V");
     Detector detector;
@@ -181,14 +278,35 @@ Java_me_vanillawake_Listener_listen(JNIEnv* env, jobject self, jstring dir, jstr
                 skip -= n;
                 continue;
             }
+            if (detector.choosing()) {
+                int app = detector.choice(pcm, n);
+                if (app >= 0) env->CallVoidMethod(self, openApp, app);
+                if (env->ExceptionCheck()) return nullptr;
+                if (!detector.choosing()) skip = 16000;
+                continue;
+            }
             int hit = detector.feed(pcm, n);
             if (hit < 0) return env->NewStringUTF("Recognition failed.");
             if (hit && env->CallBooleanMethod(self, active)) {
                 // Android 10+ prioritizes a visible recorder. Closing the stream
                 // here lets some Xiaomi ROMs freeze the service before it resumes.
-                if (!shared) audio.reset();
-                env->CallVoidMethod(self, trigger);
+                // A launcher leaves the microphone free, so keep listening for an app name.
+                if (!shared && !launcher) audio.reset();
+                auto apps = (jobjectArray) env->CallObjectMethod(self, trigger);
                 if (env->ExceptionCheck()) return nullptr;
+                if (apps) {
+                    std::vector<std::string> labels;
+                    for (jsize i = 0, count = env->GetArrayLength(apps); i < count; ++i) {
+                        auto label = (jstring) env->GetObjectArrayElement(apps, i);
+                        auto text = env->GetStringUTFChars(label, nullptr);
+                        labels.emplace_back(text);
+                        env->ReleaseStringUTFChars(label, text);
+                        env->DeleteLocalRef(label);
+                    }
+                    env->DeleteLocalRef(apps);
+                    if (!detector.choose(labels)) return env->NewStringUTF("Cannot listen for app names.");
+                    continue;
+                }
                 if (!shared) break;
                 skip = 16000 * 4;
             }
